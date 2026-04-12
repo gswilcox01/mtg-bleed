@@ -20,13 +20,13 @@ from reportlab.graphics import renderPDF
 from reportlab.graphics.shapes import Drawing, Wedge
 from reportlab.lib.colors import Color
 from reportlab.lib.units import mm
-
-# Match add-black-border.py bleed fill (not pure black)
-BLEED_FILL = Color(0.08, 0.08, 0.08, 1)
 from reportlab.pdfgen import canvas
 
 from bleed_common import image_card_placements_from_page, page_size_pts
-from bleed_crop_marks import create_crop_mark_overlay_pdf
+from bleed_crop_marks import draw_crop_marks_on_canvas
+
+# Match add-black-border.py bleed fill (not pure black)
+BLEED_FILL = Color(0.08, 0.08, 0.08, 1)
 
 IN_DIR = Path("in2")
 OUT_DIR = Path("out2")
@@ -155,9 +155,14 @@ def _wedges_for_card_rect(
     ]
 
 
-def _build_corner_overlay_pdf(
-    page_width: float, page_height: float, wedges: list[tuple[float, float, float, float, float]]
-):
+def _draw_wedges_on_canvas(
+    c: canvas.Canvas,
+    page_width: float,
+    page_height: float,
+    wedges: list[tuple[float, float, float, float, float]],
+) -> None:
+    if not wedges:
+        return
     d = Drawing(page_width, page_height)
     for cx, cy, rad, a0, a1 in wedges:
         d.add(
@@ -172,9 +177,27 @@ def _build_corner_overlay_pdf(
                 strokeColor=BLEED_FILL,
             )
         )
-    buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=(page_width, page_height))
     renderPDF.draw(d, c, 0, 0)
+
+
+def _build_combined_wedge_and_crop_overlay_pdf(
+    pw: float,
+    ph: float,
+    llx: float,
+    lly: float,
+    urx: float,
+    ury: float,
+    wedges: list[tuple[float, float, float, float, float]],
+    rects: list[tuple[float, float, float, float]],
+):
+    """
+    One overlay PDF: wedges first, then crop marks (topmost). Avoids ambiguous z-order
+    from multiple pikepdf add_overlay calls.
+    """
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=(pw, ph))
+    _draw_wedges_on_canvas(c, pw, ph, wedges)
+    draw_crop_marks_on_canvas(c, llx, lly, urx, ury, rects)
     c.save()
     buf.seek(0)
     return pikepdf.open(buf)
@@ -199,6 +222,9 @@ def process_pdf(in_path: Path, out_path: Path) -> None:
                     need_by_name[nm] = needs_corner_overlay(pil)
 
             pw, ph = page_size_pts(page)
+            mb = page.mediabox
+            llx, lly, urx, ury = float(mb[0]), float(mb[1]), float(mb[2]), float(mb[3])
+
             wedges: list[tuple[float, float, float, float, float]] = []
             r = float(CORNER_RADIUS)
             for x, y, cw, ch, nm in placements:
@@ -206,14 +232,10 @@ def process_pdf(in_path: Path, out_path: Path) -> None:
                     continue
                 wedges.extend(_wedges_for_card_rect(x, y, cw, ch, r))
 
-            if wedges:
-                wedge_pdf = _build_corner_overlay_pdf(pw, ph, wedges)
-                page.add_overlay(wedge_pdf.pages[0])
-
-            mb = page.mediabox
-            llx, lly, urx, ury = float(mb[0]), float(mb[1]), float(mb[2]), float(mb[3])
-            crop_pdf = create_crop_mark_overlay_pdf(llx, lly, urx, ury, rects)
-            page.add_overlay(crop_pdf.pages[0])
+            overlay_pdf = _build_combined_wedge_and_crop_overlay_pdf(
+                pw, ph, llx, lly, urx, ury, wedges, rects
+            )
+            page.add_overlay(overlay_pdf.pages[0])
 
         pdf.save(out_path)
 

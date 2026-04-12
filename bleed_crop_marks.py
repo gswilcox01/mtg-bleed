@@ -17,8 +17,17 @@ from io import BytesIO
 import pikepdf
 from reportlab.pdfgen import canvas
 
-# Mid-gray: readable on white margins and on ~0.08 black bleed
+# Single stroke gray for inner “+” marks and for outer gutter legs (same value).
+# (Length/stroke weight differ; contrast on white vs black can make it *look* different.)
 CROP_GRAY = 0.52
+
+# Page-edge corners only: optional second leg back *into* the card/bleed (opposite to gutter).
+# Set to 0 to turn off inward legs (original behavior).
+OUTER_INWARD_TICK = 8.0
+
+# Inward leg color on page-edge marks. Defaults to CROP_GRAY so it matches inner marks;
+# bump (e.g. 0.64) if the inward tick is hard to see on black while keeping gutter legs CROP_GRAY.
+CROP_GRAY_OUTER_INWARD = CROP_GRAY
 
 # Inner gutter corners (between cards): shorter ticks
 INNER_TICK = 4.5
@@ -47,22 +56,18 @@ def _is_outer_corner(
     )
 
 
-def create_crop_mark_overlay_pdf(
+def draw_crop_marks_on_canvas(
+    c: canvas.Canvas,
     llx: float,
     lly: float,
     urx: float,
     ury: float,
     card_rects: list[tuple[float, float, float, float]],
-) -> pikepdf.Pdf:
+) -> None:
     """
-    Build a one-page PDF (same size as MediaBox) with vector crop marks only.
-    card_rects: (x, y, w, h) in PDF user space, y-up, bottom-left of each card.
+    Paint crop marks onto an existing ReportLab canvas (PDF user space).
+    Call after any underlayers on the same page so marks are topmost.
     """
-    pw = urx - llx
-    ph = ury - lly
-    buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=(pw, ph))
-
     dirs_at: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
     pos_at: dict[tuple[float, float], tuple[float, float]] = {}
 
@@ -94,18 +99,43 @@ def create_crop_mark_overlay_pdf(
         cx = vx - llx
         cy = vy - lly
 
-        c.setStrokeGray(CROP_GRAY)
         c.setLineWidth(lw)
 
         if sh == 0 and sv == 0:
+            c.setStrokeGray(CROP_GRAY)
             c.line(cx - tick, cy, cx + tick, cy)
             c.line(cx, cy - tick, cx, cy + tick)
         else:
             if sh != 0:
+                c.setStrokeGray(CROP_GRAY)
                 c.line(cx, cy, cx + sh * tick, cy)
+                if outer and OUTER_INWARD_TICK > 0:
+                    c.setStrokeGray(CROP_GRAY_OUTER_INWARD)
+                    c.line(cx, cy, cx - sh * OUTER_INWARD_TICK, cy)
             if sv != 0:
+                c.setStrokeGray(CROP_GRAY)
                 c.line(cx, cy, cx, cy + sv * tick)
+                if outer and OUTER_INWARD_TICK > 0:
+                    c.setStrokeGray(CROP_GRAY_OUTER_INWARD)
+                    c.line(cx, cy, cx, cy - sv * OUTER_INWARD_TICK)
 
+
+def create_crop_mark_overlay_pdf(
+    llx: float,
+    lly: float,
+    urx: float,
+    ury: float,
+    card_rects: list[tuple[float, float, float, float]],
+) -> pikepdf.Pdf:
+    """
+    Build a one-page PDF (same size as MediaBox) with vector crop marks only.
+    card_rects: (x, y, w, h) in PDF user space, y-up, bottom-left of each card.
+    """
+    pw = urx - llx
+    ph = ury - lly
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=(pw, ph))
+    draw_crop_marks_on_canvas(c, llx, lly, urx, ury, card_rects)
     c.save()
     buf.seek(0)
     return pikepdf.open(buf)
