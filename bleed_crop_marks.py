@@ -31,11 +31,11 @@ CROP_GRAY_OUTER_INWARD = CROP_GRAY
 
 # Inner gutter corners (between cards): shorter ticks
 INNER_TICK = 4.5
-INNER_STROKE = 0.28
+INNER_STROKE = 1.1
 
 # Page-edge corners: extend further into margin / gutter
 OUTER_TICK = 12.0
-OUTER_STROKE = 0.38
+OUTER_STROKE = 1.1
 
 # How close (pt) a corner must be to MediaBox to count as “outer”
 EDGE_TOL = 3.5
