@@ -205,6 +205,7 @@ def _build_combined_wedge_and_crop_overlay_pdf(
 
 def process_pdf(in_path: Path, out_path: Path) -> None:
     with pikepdf.open(in_path) as pdf:
+        overlays = []
         for page in pdf.pages:
             placements = image_card_placements_from_page(page)
             if not placements:
@@ -236,8 +237,11 @@ def process_pdf(in_path: Path, out_path: Path) -> None:
                 pw, ph, llx, lly, urx, ury, wedges, rects
             )
             page.add_overlay(overlay_pdf.pages[0])
+            overlays.append(overlay_pdf)
 
         pdf.save(out_path)
+        for overlay in overlays:
+            overlay.close()
 
 
 def main() -> None:
